@@ -40,7 +40,7 @@ class AutoClickAccessibilityService : AccessibilityService() {
                     if (!running) return
                     clickCount++
                     currentIntervalMs = max(150.0, currentIntervalMs / factor)
-                    handler.postDelayed(this@clickTask, currentIntervalMs.toLong())
+                    handler.postDelayed(this, currentIntervalMs.toLong())
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
