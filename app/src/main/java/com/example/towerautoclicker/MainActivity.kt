@@ -1,11 +1,12 @@
+
 package com.example.towerautoclicker
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
-import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -13,6 +14,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
+
     private lateinit var intervalInput: EditText
     private lateinit var factorInput: EditText
     private lateinit var countInput: EditText
@@ -20,6 +22,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
 
         val layout = LinearLayout(this).apply {
@@ -42,7 +45,9 @@ class MainActivity : Activity() {
                 setText(value)
                 this.hint = hint
                 textSize = 18f
-            }.also { layout.addView(it) }
+            }.also {
+                layout.addView(it)
+            }
         }
 
         layout.addView(TextView(this).apply {
@@ -53,24 +58,100 @@ class MainActivity : Activity() {
         })
 
         label("Начальный интервал (мс)")
-        intervalInput = field(prefs.getInt("interval", 1200).toString(), "Например, 1200")
-        label("Коэффициент ускорения")
-        factorInput = field(prefs.getString("factor", "1.0145") ?: "1.0145", "Например, 1.0145")
-        label("Максимум кликов (0 — без лимита)")
-        countInput = field(prefs.getInt("maxClicks", 100).toString(), "Например, 100")
+        intervalInput = field(
+            prefs.getInt("interval", 1200).toString(),
+            "Например, 1200"
+        )
 
-        val permissionButton = Button(this).apply {
-            text = "Открыть настройки доступности"
+        label("Коэффициент ускорения")
+        factorInput = field(
+            prefs.getString("factor", "1.0145") ?: "1.0145",
+            "Например, 1.0145"
+        )
+
+        label("Максимум кликов (0 — без лимита)")
+        countInput = field(
+            prefs.getInt("maxClicks", 100).toString(),
+            "Например, 100"
+        )
+
+        val accessibilityButton = Button(this).apply {
+            text = "1. Включить специальные возможности"
             setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                )
             }
         }
-        layout.addView(permissionButton, matchParams())
+
+        layout.addView(accessibilityButton, matchParams())
+
+        val overlayButton = Button(this).apply {
+            text = "2. Разрешить отображение поверх окон"
+            setOnClickListener {
+                if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                } else {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Разрешение уже выдано",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+
+        layout.addView(overlayButton, matchParams())
+
+        val saveButton = Button(this).apply {
+            text = "СОХРАНИТЬ НАСТРОЙКИ"
+            setOnClickListener {
+                saveSettings()
+            }
+        }
+
+        layout.addView(saveButton, matchParams())
+
+        val panelButton = Button(this).apply {
+            text = "ОТКРЫТЬ ПЛАВАЮЩУЮ ПАНЕЛЬ"
+            setOnClickListener {
+                if (!saveSettings()) return@setOnClickListener
+
+                if (!Settings.canDrawOverlays(this@MainActivity)) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Сначала разреши отображение поверх окон",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setOnClickListener
+                }
+
+                startService(
+                    Intent(
+                        this@MainActivity,
+                        FloatingPanelService::class.java
+                    )
+                )
+
+                status.text = "Плавающая панель запущена"
+            }
+        }
+
+        layout.addView(panelButton, matchParams())
 
         val startButton = Button(this).apply {
-            text = "СТАРТ"
-            setOnClickListener { startClicking() }
+            text = "СТАРТ (В ЭТОМ ОКНЕ)"
+            setOnClickListener {
+                if (saveSettings()) {
+                    startClicking()
+                }
+            }
         }
+
         layout.addView(startButton, matchParams())
 
         val stopButton = Button(this).apply {
@@ -80,6 +161,7 @@ class MainActivity : Activity() {
                 status.text = "Остановлено"
             }
         }
+
         layout.addView(stopButton, matchParams())
 
         status = TextView(this).apply {
@@ -87,14 +169,14 @@ class MainActivity : Activity() {
             textSize = 16f
             setPadding(0, 18, 0, 0)
         }
+
         layout.addView(status)
 
-        val warning = TextView(this).apply {
-            text = "ВНИМАНИЕ: тестовая версия нажимает в центр экрана по таймеру. Она не распознаёт пластину и не гарантирует попадание."
+        layout.addView(TextView(this).apply {
+            text = "Текущая версия нажимает в центре экрана по таймеру. Распознавание игровой пластины пока не реализовано."
             textSize = 13f
             setPadding(0, 20, 0, 0)
-        }
-        layout.addView(warning)
+        })
 
         setContentView(layout)
     }
@@ -104,15 +186,26 @@ class MainActivity : Activity() {
         LinearLayout.LayoutParams.WRAP_CONTENT
     )
 
-    private fun startClicking() {
+    private fun saveSettings(): Boolean {
         val interval = intervalInput.text.toString().toLongOrNull()
         val factor = factorInput.text.toString().toDoubleOrNull()
         val maxClicks = countInput.text.toString().toIntOrNull()
 
-        if (interval == null || interval < 150 || factor == null || factor < 1.0 ||
-            factor > 1.2 || maxClicks == null || maxClicks < 0) {
-            Toast.makeText(this, "Проверь значения. Интервал от 150 мс, коэффициент 1.0–1.2.", Toast.LENGTH_LONG).show()
-            return
+        if (
+            interval == null ||
+            interval < 150 ||
+            factor == null ||
+            factor < 1.0 ||
+            factor > 1.2 ||
+            maxClicks == null ||
+            maxClicks < 0
+        ) {
+            Toast.makeText(
+                this,
+                "Проверь значения. Интервал от 150 мс, коэффициент 1.0–1.2.",
+                Toast.LENGTH_LONG
+            ).show()
+            return false
         }
 
         getSharedPreferences("settings", MODE_PRIVATE).edit()
@@ -121,13 +214,26 @@ class MainActivity : Activity() {
             .putInt("maxClicks", maxClicks)
             .apply()
 
+        return true
+    }
+
+    private fun startClicking() {
+        val interval = intervalInput.text.toString().toLong()
+        val factor = factorInput.text.toString().toDouble()
+        val limit = countInput.text.toString().toInt()
+
         val service = AutoClickAccessibilityService.instance
+
         if (service == null) {
-            Toast.makeText(this, "Сначала включи Tower AutoClicker в настройках доступности, затем вернись сюда.", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                "Сначала включи Tower AutoClicker в специальных возможностях",
+                Toast.LENGTH_LONG
+            ).show()
             return
         }
 
-        service.startLoop(interval, factor, maxClicks)
+        service.startLoop(interval, factor, limit)
         status.text = "Автокликер запущен"
     }
 }
