@@ -2,8 +2,11 @@
 package com.example.towerautoclicker
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
@@ -19,6 +22,8 @@ class MainActivity : Activity() {
     private lateinit var factorInput: EditText
     private lateinit var countInput: EditText
     private lateinit var status: TextView
+
+    private val captureRequestCode = 501
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,6 +55,13 @@ class MainActivity : Activity() {
             }
         }
 
+        fun addButton(text: String, action: () -> Unit) {
+            layout.addView(Button(this).apply {
+                this.text = text
+                setOnClickListener { action() }
+            }, matchParams())
+        }
+
         layout.addView(TextView(this).apply {
             text = "Tower AutoClicker"
             textSize = 26f
@@ -65,8 +77,8 @@ class MainActivity : Activity() {
 
         label("Коэффициент ускорения")
         factorInput = field(
-            prefs.getString("factor", "1.0145") ?: "1.0145",
-            "Например, 1.0145"
+            prefs.getString("factor", "1.00002") ?: "1.00002",
+            "Например, 1.00002"
         )
 
         label("Максимум кликов (0 — без лимита)")
@@ -75,94 +87,69 @@ class MainActivity : Activity() {
             "Например, 100"
         )
 
-        val accessibilityButton = Button(this).apply {
-            text = "1. Включить специальные возможности"
-            setOnClickListener {
-                startActivity(
-                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+        addButton("1. Включить специальные возможности") {
+            startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            )
+        }
+
+        addButton("2. Разрешить отображение поверх окон") {
+            if (!Settings.canDrawOverlays(this)) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:$packageName")
                 )
+                startActivity(intent)
+            } else {
+                Toast.makeText(
+                    this,
+                    "Разрешение уже выдано",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
 
-        layout.addView(accessibilityButton, matchParams())
+        addButton("СОХРАНИТЬ НАСТРОЙКИ") {
+            saveSettings()
+        }
 
-        val overlayButton = Button(this).apply {
-            text = "2. Разрешить отображение поверх окон"
-            setOnClickListener {
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    val intent = Intent(
-                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:$packageName")
-                    )
-                    startActivity(intent)
-                } else {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Разрешение уже выдано",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+        addButton("ОТКРЫТЬ ПЛАВАЮЩУЮ ПАНЕЛЬ") {
+            if (!saveSettings()) return@addButton
+
+            if (!Settings.canDrawOverlays(this)) {
+                Toast.makeText(
+                    this,
+                    "Сначала разреши отображение поверх окон",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@addButton
+            }
+
+            startService(
+                Intent(this, FloatingPanelService::class.java)
+            )
+
+            status.text = "Плавающая панель запущена"
+        }
+
+        addButton("НАЧАТЬ ЗАХВАТ ЭКРАНА") {
+            requestScreenCapture()
+        }
+
+        addButton("ОСТАНОВИТЬ ЗАХВАТ ЭКРАНА") {
+            stopScreenCapture()
+        }
+
+        addButton("СТАРТ (РУЧНОЙ АВТОКЛИКЕР)") {
+            if (saveSettings()) {
+                startClicking()
             }
         }
 
-        layout.addView(overlayButton, matchParams())
-
-        val saveButton = Button(this).apply {
-            text = "СОХРАНИТЬ НАСТРОЙКИ"
-            setOnClickListener {
-                saveSettings()
-            }
+        addButton("СТОП АВТОКЛИКЕРА") {
+            AutoClickAccessibilityService.instance?.stopLoop()
+            status.text = "Автокликер остановлен"
         }
-
-        layout.addView(saveButton, matchParams())
-
-        val panelButton = Button(this).apply {
-            text = "ОТКРЫТЬ ПЛАВАЮЩУЮ ПАНЕЛЬ"
-            setOnClickListener {
-                if (!saveSettings()) return@setOnClickListener
-
-                if (!Settings.canDrawOverlays(this@MainActivity)) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Сначала разреши отображение поверх окон",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    return@setOnClickListener
-                }
-
-                startService(
-                    Intent(
-                        this@MainActivity,
-                        FloatingPanelService::class.java
-                    )
-                )
-
-                status.text = "Плавающая панель запущена"
-            }
-        }
-
-        layout.addView(panelButton, matchParams())
-
-        val startButton = Button(this).apply {
-            text = "СТАРТ (В ЭТОМ ОКНЕ)"
-            setOnClickListener {
-                if (saveSettings()) {
-                    startClicking()
-                }
-            }
-        }
-
-        layout.addView(startButton, matchParams())
-
-        val stopButton = Button(this).apply {
-            text = "СТОП"
-            setOnClickListener {
-                AutoClickAccessibilityService.instance?.stopLoop()
-                status.text = "Остановлено"
-            }
-        }
-
-        layout.addView(stopButton, matchParams())
 
         status = TextView(this).apply {
             text = "Статус: ожидание"
@@ -173,12 +160,75 @@ class MainActivity : Activity() {
         layout.addView(status)
 
         layout.addView(TextView(this).apply {
-            text = "Текущая версия нажимает в центре экрана по таймеру. Распознавание игровой пластины пока не реализовано."
+            text = "Новый режим пока только получает кадры экрана. " +
+                "Распознавание пластины и автоматические клики " +
+                "будут добавлены следующим этапом."
             textSize = 13f
             setPadding(0, 20, 0, 0)
         })
 
         setContentView(layout)
+    }
+
+    private fun requestScreenCapture() {
+        val manager = getSystemService(
+            Context.MEDIA_PROJECTION_SERVICE
+        ) as MediaProjectionManager
+
+        startActivityForResult(
+            manager.createScreenCaptureIntent(),
+            captureRequestCode
+        )
+    }
+
+    @Deprecated("Using onActivityResult for MediaProjection consent")
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?
+    ) {
+        super.onActivityResult(requestCode, resultCode, data)
+
+        if (requestCode != captureRequestCode) return
+
+        if (resultCode != RESULT_OK || data == null) {
+            status.text = "Захват экрана не разрешён"
+            return
+        }
+
+        val serviceIntent = Intent(
+            this,
+            ScreenCaptureService::class.java
+        ).apply {
+            putExtra(
+                ScreenCaptureService.EXTRA_RESULT_CODE,
+                resultCode
+            )
+            putExtra(
+                ScreenCaptureService.EXTRA_RESULT_DATA,
+                data
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(serviceIntent)
+        } else {
+            startService(serviceIntent)
+        }
+
+        status.text = "Запускается захват экрана..."
+    }
+
+    private fun stopScreenCapture() {
+        val intent = Intent(
+            this,
+            ScreenCaptureService::class.java
+        ).apply {
+            action = ScreenCaptureService.ACTION_STOP
+        }
+
+        startService(intent)
+        status.text = "Захват экрана остановлен"
     }
 
     private fun matchParams() = LinearLayout.LayoutParams(
@@ -202,7 +252,7 @@ class MainActivity : Activity() {
         ) {
             Toast.makeText(
                 this,
-                "Проверь значения. Интервал от 150 мс, коэффициент 1.0–1.2.",
+                "Проверь значения настроек",
                 Toast.LENGTH_LONG
             ).show()
             return false
@@ -234,6 +284,6 @@ class MainActivity : Activity() {
         }
 
         service.startLoop(interval, factor, limit)
-        status.text = "Автокликер запущен"
+        status.text = "Ручной автокликер запущен"
     }
 }
