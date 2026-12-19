@@ -1,4 +1,0 @@
-<resources>
-    <string name="app_name">Tower AutoClicker</string>
-    <string name="accessibility_description">Отправка автоматических касаний по команде пользователя.</string>
-</resources>
