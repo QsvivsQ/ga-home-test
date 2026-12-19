@@ -14,13 +14,14 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    private var running: Boolean = false
-    private var clickCount: Int = 0
-    private var maxClicks: Int = 0
-    private var factor: Double = 1.0145
-    private var currentIntervalMs: Double = 1200.0
+    private var running = false
+    private var clickCount = 0
+    private var maxClicks = 0
 
-    private val clickTask: Runnable = Runnable {
+    private var factor = 1.0145
+    private var currentIntervalMs = 1200.0
+
+    private val clickTask = Runnable {
         performClick()
     }
 
@@ -39,19 +40,30 @@ class AutoClickAccessibilityService : AccessibilityService() {
             return
         }
 
-        val displayMetrics = resources.displayMetrics
-        val x = displayMetrics.widthPixels / 2f
-        val y = displayMetrics.heightPixels / 2f
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
 
-        val path = Path()
-        path.moveTo(x, y)
+        val metrics = resources.displayMetrics
+
+        val x = prefs.getInt(
+            "tap_x",
+            metrics.widthPixels / 2
+        ).toFloat()
+
+        val y = prefs.getInt(
+            "tap_y",
+            metrics.heightPixels / 2
+        ).toFloat()
+
+        val path = Path().apply {
+            moveTo(x, y)
+        }
 
         val gesture = GestureDescription.Builder()
             .addStroke(
                 GestureDescription.StrokeDescription(
                     path,
                     0L,
-                    45L
+                    60L
                 )
             )
             .build()
@@ -86,6 +98,11 @@ class AutoClickAccessibilityService : AccessibilityService() {
 
         if (!accepted) {
             stopLoop()
+            Toast.makeText(
+                this,
+                "Android не принял команду нажатия",
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
