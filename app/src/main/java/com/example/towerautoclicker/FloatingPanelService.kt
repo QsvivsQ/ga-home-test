@@ -3,7 +3,9 @@ package com.example.towerautoclicker
 
 import android.app.Service
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.os.IBinder
 import android.provider.Settings
@@ -19,18 +21,24 @@ import android.widget.Toast
 class FloatingPanelService : Service() {
 
     private lateinit var windowManager: WindowManager
-    private var panel: View? = null
-    private var collapsed = false
 
-    private lateinit var content: LinearLayout
-    private lateinit var collapseButton: Button
+    private var panel: View? = null
+    private var aimView: View? = null
+
+    private lateinit var panelParams: WindowManager.LayoutParams
+    private lateinit var aimParams: WindowManager.LayoutParams
+
+    private lateinit var statusText: TextView
+    private lateinit var aimButton: Button
+
+    private var aimEditable = false
 
     private var initialX = 0
     private var initialY = 0
     private var initialTouchX = 0f
     private var initialTouchY = 0f
 
-    private lateinit var params: WindowManager.LayoutParams
+    private val aimSize by lazy { dp(56) }
 
     override fun onCreate() {
         super.onCreate()
@@ -48,6 +56,15 @@ class FloatingPanelService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         createPanel()
+        createAim()
+    }
+
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
+        return START_NOT_STICKY
     }
 
     private fun createPanel() {
@@ -62,41 +79,42 @@ class FloatingPanelService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val title = TextView(this).apply {
-            text = "Tower AutoClicker"
-            textSize = 16f
+        // Отдельная область для перетаскивания панели.
+        val dragHandle = TextView(this).apply {
+            text = "Tower AutoClicker  ⋮⋮"
+            textSize = 15f
             setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
                 0,
-                dp(42),
+                dp(44),
                 1f
             )
-            gravity = Gravity.CENTER_VERTICAL
         }
 
-        collapseButton = Button(this).apply {
+        val collapseButton = Button(this).apply {
             text = "−"
-            textSize = 18f
             setOnClickListener {
-                togglePanel()
+                val content = root.findViewWithTag<View>("panel_content")
+                content?.let {
+                    val hide = it.visibility == View.VISIBLE
+                    it.visibility = if (hide) View.GONE else View.VISIBLE
+                    text = if (hide) "+" else "−"
+                }
             }
         }
 
-        header.addView(title)
+        header.addView(dragHandle)
         header.addView(collapseButton)
-
         root.addView(header)
 
-        content = LinearLayout(this).apply {
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            tag = "panel_content"
         }
 
-        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
-
         val info = TextView(this).apply {
-            text = "Интервал: ${prefs.getInt("interval", 1200)} мс\n" +
-                    "Ускорение: ${prefs.getString("factor", "1.0145")}\n" +
-                    "Лимит: ${prefs.getInt("maxClicks", 100)}"
+            text = "Нажатия выполняются в точке прицела"
             textSize = 13f
             setTextColor(Color.LTGRAY)
             setPadding(0, dp(8), 0, dp(8))
@@ -113,12 +131,14 @@ class FloatingPanelService : Service() {
             text = "СТОП"
             setOnClickListener {
                 AutoClickAccessibilityService.instance?.stopLoop()
+                statusText.text = "Статус: остановлено"
+            }
+        }
 
-                Toast.makeText(
-                    this@FloatingPanelService,
-                    "Автокликер остановлен",
-                    Toast.LENGTH_SHORT
-                ).show()
+        aimButton = Button(this).apply {
+            text = "ПЕРЕМЕСТИТЬ ПРИЦЕЛ"
+            setOnClickListener {
+                setAimEditable(!aimEditable)
             }
         }
 
@@ -129,15 +149,24 @@ class FloatingPanelService : Service() {
             }
         }
 
+        statusText = TextView(this).apply {
+            text = "Статус: ожидание"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(8), 0, dp(4))
+        }
+
         content.addView(info)
+        content.addView(aimButton)
         content.addView(startButton)
         content.addView(stopButton)
         content.addView(closeButton)
+        content.addView(statusText)
 
         root.addView(content)
 
-        params = WindowManager.LayoutParams(
-            dp(230),
+        panelParams = WindowManager.LayoutParams(
+            dp(250),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -145,50 +174,200 @@ class FloatingPanelService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(20)
-            y = dp(120)
+            y = dp(100)
         }
 
-        header.setOnTouchListener { _, event ->
+        // Перетаскивается только надпись, кнопка сворачивания не блокируется.
+        dragHandle.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
+                    initialX = panelParams.x
+                    initialY = panelParams.y
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
                     true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - initialTouchX).toInt()
-                    params.y = initialY + (event.rawY - initialTouchY).toInt()
+                    panelParams.x =
+                        initialX + (event.rawX - initialTouchX).toInt()
+                    panelParams.y =
+                        initialY + (event.rawY - initialTouchY).toInt()
 
                     try {
-                        windowManager.updateViewLayout(root, params)
+                        windowManager.updateViewLayout(root, panelParams)
                     } catch (_: Exception) {
                     }
-
                     true
                 }
 
-                else -> false
+                else -> true
             }
         }
 
         panel = root
 
         try {
-            windowManager.addView(root, params)
+            windowManager.addView(root, panelParams)
         } catch (e: Exception) {
             Toast.makeText(
                 this,
-                "Не удалось открыть плавающую панель",
+                "Не удалось открыть панель: ${e.message}",
                 Toast.LENGTH_LONG
             ).show()
             stopSelf()
         }
     }
 
+    private fun createAim() {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+
+        val savedX = prefs.getInt("tap_x", screenWidth / 2)
+        val savedY = prefs.getInt("tap_y", screenHeight / 2)
+
+        aimView = AimView()
+
+        aimParams = WindowManager.LayoutParams(
+            aimSize,
+            aimSize,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (savedX - aimSize / 2).coerceIn(0, screenWidth - aimSize)
+            y = (savedY - aimSize / 2).coerceIn(0, screenHeight - aimSize)
+        }
+
+        aimView?.setOnTouchListener { _, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = aimParams.x
+                    initialY = aimParams.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    aimParams.x = (
+                        initialX + event.rawX - initialTouchX
+                    ).toInt().coerceIn(0, screenWidth - aimSize)
+
+                    aimParams.y = (
+                        initialY + event.rawY - initialTouchY
+                    ).toInt().coerceIn(0, screenHeight - aimSize)
+
+                    try {
+                        aimView?.let {
+                            windowManager.updateViewLayout(it, aimParams)
+                        }
+                    } catch (_: Exception) {
+                    }
+
+                    saveAimPosition()
+                    true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    saveAimPosition()
+                    true
+                }
+
+                else -> true
+            }
+        }
+
+        try {
+            aimView?.let {
+                windowManager.addView(it, aimParams)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                "Не удалось показать прицел",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private inner class AimView : View(this@FloatingPanelService) {
+
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.RED
+            strokeWidth = dp(2).toFloat()
+            style = Paint.Style.STROKE
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+
+            val c = width / 2f
+            val d = height / 2f
+            val r = dp(12).toFloat()
+
+            canvas.drawCircle(c, d, r, paint)
+
+            canvas.drawLine(c, 0f, c, d - r, paint)
+            canvas.drawLine(c, d + r, c, height.toFloat(), paint)
+
+            canvas.drawLine(0f, d, c - r, d, paint)
+            canvas.drawLine(c + r, d, width.toFloat(), d, paint)
+        }
+    }
+
+    private fun setAimEditable(editable: Boolean) {
+        aimEditable = editable
+
+        // В режиме настройки прицел принимает касания.
+        // В рабочем режиме пропускает касания сквозь себя в игру.
+        aimParams.flags =
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+
+        if (!editable) {
+            aimParams.flags =
+                aimParams.flags or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+
+        try {
+            aimView?.let {
+                windowManager.updateViewLayout(it, aimParams)
+            }
+        } catch (_: Exception) {
+        }
+
+        aimButton.text = if (editable) {
+            "ЗАФИКСИРОВАТЬ ПРИЦЕЛ"
+        } else {
+            "ПЕРЕМЕСТИТЬ ПРИЦЕЛ"
+        }
+
+        statusText.text = if (editable) {
+            "Статус: перемести прицел пальцем"
+        } else {
+            "Статус: прицел зафиксирован"
+        }
+    }
+
+    private fun saveAimPosition() {
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+            .putInt("tap_x", aimParams.x + aimSize / 2)
+            .putInt("tap_y", aimParams.y + aimSize / 2)
+            .apply()
+    }
+
     private fun startClicking() {
+        if (aimEditable) {
+            setAimEditable(false)
+        }
+
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
 
         val interval = prefs.getInt("interval", 1200).toLong()
@@ -199,37 +378,19 @@ class FloatingPanelService : Service() {
         val service = AutoClickAccessibilityService.instance
 
         if (service == null) {
+            statusText.text = "Служба специальных возможностей не включена"
             Toast.makeText(
                 this,
-                "Сначала включи службу в настройках специальных возможностей",
+                "Включи Tower AutoClicker в настройках специальных возможностей",
                 Toast.LENGTH_LONG
             ).show()
             return
         }
 
+        saveAimPosition()
         service.startLoop(interval, factor, limit)
 
-        Toast.makeText(
-            this,
-            "Автокликер запущен",
-            Toast.LENGTH_SHORT
-        ).show()
-    }
-
-    private fun togglePanel() {
-        collapsed = !collapsed
-
-        content.visibility = if (collapsed) {
-            View.GONE
-        } else {
-            View.VISIBLE
-        }
-
-        collapseButton.text = if (collapsed) "+" else "−"
-
-        panel?.let {
-            windowManager.updateViewLayout(it, params)
-        }
+        statusText.text = "Статус: автокликер запущен"
     }
 
     private fun dp(value: Int): Int {
@@ -239,14 +400,25 @@ class FloatingPanelService : Service() {
     override fun onDestroy() {
         AutoClickAccessibilityService.instance?.stopLoop()
 
-        panel?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (_: Exception) {
+        if (::windowManager.isInitialized) {
+            panel?.let {
+                try {
+                    windowManager.removeView(it)
+                } catch (_: Exception) {
+                }
+            }
+
+            aimView?.let {
+                try {
+                    windowManager.removeView(it)
+                } catch (_: Exception) {
+                }
             }
         }
 
         panel = null
+        aimView = null
+
         super.onDestroy()
     }
 
