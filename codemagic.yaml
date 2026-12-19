@@ -9,8 +9,15 @@ workflows:
       - name: Generate Gradle wrapper
         script: |
           gradle wrapper --gradle-version 8.9
-      - name: Build debug APK
+      - name: Diagnose and build
         script: |
-          ./gradlew --no-daemon assembleDebug
+          echo "===== MANIFEST CONTENT ====="
+          cat -n app/src/main/AndroidManifest.xml
+
+          echo "===== XML VALIDATION ====="
+          python3 -c "import xml.etree.ElementTree as ET; ET.parse('app/src/main/AndroidManifest.xml'); print('XML IS VALID')"
+
+          echo "===== GRADLE BUILD ====="
+          ./gradlew --no-daemon assembleDebug --stacktrace --info
     artifacts:
       - app/build/outputs/apk/debug/*.apk
