@@ -1,0 +1,16 @@
+workflows:
+  android-debug:
+    name: Tower AutoClicker - Debug APK
+    max_build_duration: 30
+    instance_type: linux_x2
+    environment:
+      java: 17
+    scripts:
+      - name: Generate Gradle wrapper
+        script: |
+          gradle wrapper --gradle-version 8.9
+      - name: Build debug APK
+        script: |
+          ./gradlew --no-daemon assembleDebug
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
