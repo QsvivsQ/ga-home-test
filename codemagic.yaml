@@ -1,24 +1,25 @@
+
 workflows:
   android-debug:
     name: Tower AutoClicker - Debug APK
     max_build_duration: 30
     instance_type: mac_mini_m2
+
     environment:
       java: 17
+
     scripts:
       - name: Generate Gradle wrapper
         script: |
           gradle wrapper --gradle-version 8.9
-      - name: Diagnose Manifest
+
+      - name: Check AndroidManifest
         script: |
-          echo "===== FIRST 15 LINES ====="
-          sed -n '1,15l' app/src/main/AndroidManifest.xml
-
-          echo "===== XML DECLARATIONS ====="
-          grep -n '<?xml' app/src/main/AndroidManifest.xml || true
-
-          echo "===== PYTHON XML CHECK ====="
           python3 -c "import xml.etree.ElementTree as ET; ET.parse('app/src/main/AndroidManifest.xml'); print('XML IS VALID')"
+
+      - name: Build debug APK
+        script: |
+          ./gradlew --no-daemon assembleDebug
 
     artifacts:
       - app/build/outputs/apk/debug/*.apk
